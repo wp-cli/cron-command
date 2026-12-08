@@ -47,7 +47,9 @@ class CronEventCommandTest extends TestCase {
 
 	private function invoke_static( string $method_name, array $args = array() ) {
 		$method = new ReflectionMethod( Cron_Event_Command::class, $method_name );
-		$method->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
 		return $method->invokeArgs( null, $args );
 	}
 

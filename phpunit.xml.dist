@@ -1,4 +1,5 @@
 <phpunit
+	bootstrap="vendor/autoload.php"
 	backupGlobals="false"
 	beStrictAboutOutputDuringTests="true"
 	beStrictAboutTestsThatDoNotTestAnything="true"
@@ -9,4 +10,10 @@
 			<directory suffix="Test.php">tests</directory>
 		</testsuite>
 	</testsuites>
+
+	<coverage processUncoveredFiles="false">
+		<include>
+			<directory suffix=".php">src</directory>
+		</include>
+	</coverage>
 </phpunit>

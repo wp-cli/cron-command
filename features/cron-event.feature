@@ -407,8 +407,7 @@ Feature: Manage WP Cron events
 
   @require-wp-5.1
   Scenario: --due-now with future-scheduled hook succeeds and invalid hook does not leak doing_cron
-    When I run `wp config set DISABLE_WP_CRON true --raw`
-    And I run `wp cron event schedule wp_cli_future_hook '+1 hour' hourly`
+    When I run `wp cron event schedule wp_cli_future_hook '+1 hour' hourly`
     Then STDOUT should contain:
       """
       Success: Scheduled event with hook 'wp_cli_future_hook'
