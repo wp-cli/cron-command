@@ -415,6 +415,12 @@ Feature: Manage WP Cron events
       banana
       """
 
+    When I run `wp eval 'wp_schedule_single_event( time() + 1200, "wp_cli_obj_hook", array( (object) array( "b" => 2, "a" => 1 ) ) );'`
+    And I run `wp cron event list --hook=wp_cli_obj_hook --args='[{"a": 1, "b": 2}]' --format=csv --fields=hook,args`
+    Then STDOUT should be CSV containing:
+      | hook            | args            |
+      | wp_cli_obj_hook | [{"b":2,"a":1}] |
+
   @require-wp-5.1
   Scenario: --due-now with future-scheduled hook succeeds and invalid hook does not leak doing_cron
     When I run `wp cron event schedule wp_cli_future_hook '+1 hour' hourly`
@@ -455,10 +461,11 @@ Feature: Manage WP Cron events
 
     When I run `wp cron event schedule wp_cli_locked_site1 now`
     And I run `wp --url=example.com/site2 cron event schedule wp_cli_unlocked_site2 now`
+    And I run `wp --url=example.com/site2 cron event schedule 123 now`
     And I run `wp eval 'set_transient( "doing_cron", sprintf( "%.22F", microtime( true ) ) );'`
     Then the return code should be 0
 
-    When I try `wp cron event run --due-now --network --exclude=wp_privacy_delete_old_export_files,wp_privacy_personal_data_cleanup_requests,wp_version_check,wp_update_plugins,wp_update_themes,wp_site_health_scheduled_check,wp_update_user_counts,wp_scheduled_delete,wp_scheduled_auto_draft_delete`
+    When I try `wp cron event run --due-now --network --exclude=123,wp_privacy_delete_old_export_files,wp_privacy_personal_data_cleanup_requests,wp_version_check,wp_update_plugins,wp_update_themes,wp_site_health_scheduled_check,wp_update_user_counts,wp_scheduled_delete,wp_scheduled_auto_draft_delete`
     Then STDERR should contain:
       """
       Warning: A cron event run is already in progress for site 1; skipping.
@@ -466,6 +473,10 @@ Feature: Manage WP Cron events
     And STDOUT should not contain:
       """
       wp_cli_locked_site1
+      """
+    And STDOUT should not contain:
+      """
+      Executed the cron event '123'
       """
     And STDOUT should contain:
       """
@@ -484,3 +495,65 @@ Feature: Manage WP Cron events
       """
     And STDOUT should be empty
     And the return code should be 1
+
+  Scenario: Ignore malformed cron event entries without affecting valid sibling events
+    Given a malformed-cron.php file:
+      """
+      <?php
+      $timestamp = time() + 3600;
+      $val       = array(
+          $timestamp => array(
+              'wp_cli_malformed_hook' => array(
+                  'malformed_sig'                    => array(
+                      'schedule' => false,
+                      'args'     => 'not-an-array',
+                  ),
+                  '40cd750bba9870f18aada2478b24840a' => array(
+                      'schedule' => false,
+                      'args'     => array(),
+                  ),
+              ),
+          ),
+          'version'  => 2,
+      );
+      update_option( 'cron', $val );
+      """
+    And I run `wp eval-file malformed-cron.php`
+
+    When I try `wp cron event list --hook=wp_cli_malformed_hook --format=csv --fields=hook,sig,args`
+    Then STDERR should contain:
+      """
+      Warning: Ignoring malformed cron event "wp_cli_malformed_hook".
+      """
+    And STDOUT should be CSV containing:
+      | hook                  | sig                              | args |
+      | wp_cli_malformed_hook | 40cd750bba9870f18aada2478b24840a | []   |
+    And STDOUT should not contain:
+      """
+      malformed_sig
+      """
+
+    When I try `wp cron event delete wp_cli_malformed_hook --match-args='["other"]'`
+    Then STDERR should contain:
+      """
+      Warning: Ignoring malformed cron event "wp_cli_malformed_hook".
+      """
+    And STDOUT should be:
+      """
+      Success: Deleted a total of 0 cron events.
+      """
+
+    When I try `wp cron event list --hook=wp_cli_malformed_hook --format=csv --fields=hook,sig,args`
+    Then STDOUT should be CSV containing:
+      | hook                  | sig                              | args |
+      | wp_cli_malformed_hook | 40cd750bba9870f18aada2478b24840a | []   |
+
+    When I try `wp cron event delete wp_cli_malformed_hook`
+    Then STDERR should contain:
+      """
+      Warning: Ignoring malformed cron event "wp_cli_malformed_hook".
+      """
+    And STDOUT should be:
+      """
+      Success: Deleted a total of 1 cron event.
+      """

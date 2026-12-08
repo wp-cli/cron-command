@@ -613,7 +613,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 			define( 'DOING_CRON', true );
 		}
 
-		if ( $event->schedule ) {
+		if ( false !== $event->schedule && '' !== $event->schedule && null !== $event->schedule ) {
 			wp_reschedule_event( $event->time, $event->schedule, $event->hook, $event->args );
 		}
 
@@ -730,7 +730,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 					}
 
 					$events[] = (object) array(
-						'hook'     => $hook,
+						'hook'     => (string) $hook,
 						'time'     => $time,
 						'sig'      => $sig,
 						'args'     => $data['args'],
@@ -816,7 +816,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 		$all     = Utils\get_flag_value( $assoc_args, 'all' );
 
 		/**
-		 * @var string $exclude
+		 * @var string|null $exclude
 		 */
 		$exclude = Utils\get_flag_value( $assoc_args, 'exclude' );
 
@@ -857,7 +857,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 		}
 
 		// Remove all excluded hooks.
-		if ( ! empty( $exclude ) ) {
+		if ( is_string( $exclude ) && '' !== $exclude ) {
 			$exclude = explode( ',', $exclude );
 			$events  = array_filter(
 				$events,
@@ -928,7 +928,17 @@ class Cron_Event_Command extends WP_CLI_Command {
 						unset( $events[ $key ] );
 						break;
 					}
-					if ( self::normalize_args( $event_value ) !== self::normalize_args( $decoded_filter ) ) {
+					$encoded_event = wp_json_encode( $event_value );
+					if ( ! is_string( $encoded_event ) ) {
+						unset( $events[ $key ] );
+						break;
+					}
+					$decoded_event = json_decode( $encoded_event, true );
+					if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded_event ) ) {
+						unset( $events[ $key ] );
+						break;
+					}
+					if ( self::normalize_args( $decoded_event ) !== self::normalize_args( $decoded_filter ) ) {
 						unset( $events[ $key ] );
 						break;
 					}
