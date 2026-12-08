@@ -928,7 +928,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 						unset( $events[ $key ] );
 						break;
 					}
-					$encoded_event = wp_json_encode( $event_value );
+					$encoded_event = wp_json_encode( $event_value, JSON_PRESERVE_ZERO_FRACTION );
 					if ( ! is_string( $encoded_event ) ) {
 						unset( $events[ $key ] );
 						break;

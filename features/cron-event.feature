@@ -421,6 +421,13 @@ Feature: Manage WP Cron events
       | hook            | args            |
       | wp_cli_obj_hook | [{"b":2,"a":1}] |
 
+    When I run `wp eval 'wp_schedule_single_event( time() + 1200, "wp_cli_float_hook", array( 1.0 ) );'`
+    And I run `wp cron event list --hook=wp_cli_float_hook --args='[1.0]' --format=csv --fields=hook`
+    Then STDOUT should contain:
+      """
+      wp_cli_float_hook
+      """
+
   @require-wp-5.1
   Scenario: --due-now with future-scheduled hook succeeds and invalid hook does not leak doing_cron
     When I run `wp cron event schedule wp_cli_future_hook '+1 hour' hourly`
