@@ -302,8 +302,10 @@ class Cron_Event_Command extends WP_CLI_Command {
 			$network_assoc_args = $assoc_args;
 			unset( $network_assoc_args['network'] );
 
-			$total_executed = 0;
-			$site_count     = count( $sites );
+			$total_executed  = 0;
+			$site_count      = count( $sites );
+			$found_hooks     = array();
+			$requested_hooks = array_values( array_unique( $args ) );
 
 			foreach ( $sites as $site_id ) {
 				switch_to_blog( $site_id );
@@ -311,6 +313,15 @@ class Cron_Event_Command extends WP_CLI_Command {
 				$doing_cron_value = null;
 
 				try {
+					if ( ! empty( $requested_hooks ) ) {
+						$site_hooks = self::get_all_scheduled_hooks();
+						foreach ( $requested_hooks as $hook ) {
+							if ( in_array( $hook, $site_hooks, true ) ) {
+								$found_hooks[ $hook ] = true;
+							}
+						}
+					}
+
 					if ( $due_now ) {
 						$doing_cron_transient = get_transient( 'doing_cron' );
 						if ( is_numeric( $doing_cron_transient ) && (float) $doing_cron_transient > microtime( true ) - $lock_timeout ) {
@@ -333,6 +344,12 @@ class Cron_Event_Command extends WP_CLI_Command {
 						delete_transient( 'doing_cron' );
 					}
 					restore_current_blog();
+				}
+			}
+
+			foreach ( $requested_hooks as $hook ) {
+				if ( ! isset( $found_hooks[ $hook ] ) ) {
+					WP_CLI::error( sprintf( "Invalid cron event '%s'", $hook ) );
 				}
 			}
 
@@ -491,7 +508,11 @@ class Cron_Event_Command extends WP_CLI_Command {
 				WP_CLI::error( 'The --match-args parameter cannot be combined with --all or --due-now.' );
 			}
 
-			$decoded_args = self::parse_match_args( (string) $match_args );
+			if ( ! is_string( $match_args ) ) {
+				WP_CLI::error( 'The --match-args parameter requires a value.' );
+			}
+
+			$decoded_args = self::parse_match_args( $match_args );
 		}
 
 		$events = self::get_selected_cron_events( $args, $assoc_args );
@@ -501,10 +522,11 @@ class Cron_Event_Command extends WP_CLI_Command {
 		}
 
 		if ( null !== $match_args ) {
-			$events = array_filter(
+			$normalized_decoded = self::normalize_args( $decoded_args );
+			$events             = array_filter(
 				$events,
-				function ( $event ) use ( $decoded_args ) {
-					return $event->args === $decoded_args;
+				static function ( $event ) use ( $normalized_decoded ) {
+					return self::normalize_args( $event->args ) === $normalized_decoded;
 				}
 			);
 		}
@@ -521,6 +543,26 @@ class Cron_Event_Command extends WP_CLI_Command {
 
 		$message = sprintf( 'Deleted a total of %d %s.', $deleted, Utils\pluralize( 'cron event', $deleted ) );
 		WP_CLI::success( $message );
+	}
+
+	/**
+	 * Normalizes associative arrays by sorting keys recursively so key order does not
+	 * affect equality comparisons, while preserving element order for list arrays.
+	 *
+	 * @param mixed $value Value to normalize.
+	 * @return mixed Normalized value.
+	 */
+	private static function normalize_args( $value ) {
+		if ( ! is_array( $value ) || empty( $value ) ) {
+			return $value;
+		}
+
+		$value = array_map( array( __CLASS__, 'normalize_args' ), $value );
+		if ( array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) {
+			ksort( $value );
+		}
+
+		return $value;
 	}
 
 	/**
