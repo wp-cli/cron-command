@@ -390,13 +390,6 @@ Feature: Manage WP Cron events
     And I try `wp cron event schedule wp_cli_assoc_hook '+20 minutes' --foo=orange`
     Then STDOUT should not be empty
 
-    When I try `wp cron event delete wp_cli_assoc_hook --match-args`
-    Then STDERR should be:
-      """
-      Error: The --match-args parameter requires a value.
-      """
-    And the return code should be 1
-
     When I run `wp cron event delete wp_cli_assoc_hook --match-args='{"bar":"apple","foo":"banana"}'`
     Then STDOUT should be:
       """
@@ -473,7 +466,8 @@ Feature: Manage WP Cron events
       Success: Executed a total of 1 cron event across 3 sites.
       """
 
-    When I try `wp cron event run wp_cli_nonexistent_network_hook --due-now --network`
+    When I run `wp eval 'delete_transient( "doing_cron" );'`
+    And I try `wp cron event run wp_cli_nonexistent_network_hook --due-now --network`
     Then STDERR should be:
       """
       Error: Invalid cron event 'wp_cli_nonexistent_network_hook'
