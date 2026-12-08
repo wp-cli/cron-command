@@ -928,17 +928,26 @@ class Cron_Event_Command extends WP_CLI_Command {
 						unset( $events[ $key ] );
 						break;
 					}
-					$encoded_event = wp_json_encode( $event_value, JSON_PRESERVE_ZERO_FRACTION );
-					if ( ! is_string( $encoded_event ) ) {
+					$encoded_event  = wp_json_encode( $event_value );
+					$encoded_filter = wp_json_encode( $decoded_filter );
+					if ( ! is_string( $encoded_event ) || ! is_string( $encoded_filter ) ) {
 						unset( $events[ $key ] );
 						break;
 					}
-					$decoded_event = json_decode( $encoded_event, true );
-					if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded_event ) ) {
+					$normalized_event  = json_decode( $encoded_event, true );
+					$event_json_error  = json_last_error();
+					$normalized_filter = json_decode( $encoded_filter, true );
+					$filter_json_error = json_last_error();
+					if (
+						JSON_ERROR_NONE !== $event_json_error ||
+						JSON_ERROR_NONE !== $filter_json_error ||
+						! is_array( $normalized_event ) ||
+						! is_array( $normalized_filter )
+					) {
 						unset( $events[ $key ] );
 						break;
 					}
-					if ( self::normalize_args( $decoded_event ) !== self::normalize_args( $decoded_filter ) ) {
+					if ( self::normalize_args( $normalized_event ) !== self::normalize_args( $normalized_filter ) ) {
 						unset( $events[ $key ] );
 						break;
 					}
