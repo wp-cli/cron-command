@@ -333,3 +333,136 @@ Feature: Manage WP Cron events
       """
       Executed the cron event 'wp_cli_test_event_lock'
       """
+
+  Scenario: List cron events with --field=actions and filter by optional fields
+    Given a wp-content/mu-plugins/test-cron-field-filters.php file:
+      """
+      <?php
+      add_action( 'wp_cli_filter_hook', 'wp_cli_filter_callback' );
+
+      function wp_cli_filter_callback() {
+          // Test callback.
+      }
+      """
+
+    When I run `wp cron event schedule wp_cli_filter_hook '+1 hour' hourly`
+    And I run `wp cron event schedule wp_cli_filter_single '+1 hour'`
+    Then STDOUT should not be empty
+
+    When I run `wp cron event list --hook=wp_cli_filter_hook --field=actions`
+    Then STDOUT should be:
+      """
+      wp_cli_filter_callback
+      """
+
+    When I run `wp cron event list --schedule=hourly --fields=hook --format=csv`
+    Then STDOUT should contain:
+      """
+      wp_cli_filter_hook
+      """
+    And STDOUT should not contain:
+      """
+      wp_cli_filter_single
+      """
+
+    When I run `wp cron event list --interval=3600 --fields=hook --format=csv`
+    Then STDOUT should contain:
+      """
+      wp_cli_filter_hook
+      """
+    And STDOUT should not contain:
+      """
+      wp_cli_filter_single
+      """
+
+    When I run `wp cron event list --actions=wp_cli_filter_callback --fields=hook --format=csv`
+    Then STDOUT should contain:
+      """
+      wp_cli_filter_hook
+      """
+    And STDOUT should not contain:
+      """
+      wp_cli_filter_single
+      """
+
+  Scenario: Delete a cron event with associative arguments using --match-args
+    When I try `wp cron event schedule wp_cli_assoc_hook '+20 minutes' --foo=banana --bar=apple`
+    And I try `wp cron event schedule wp_cli_assoc_hook '+20 minutes' --foo=orange`
+    Then STDOUT should not be empty
+
+    When I run `wp cron event delete wp_cli_assoc_hook --match-args='{"foo":"banana","bar":"apple"}'`
+    Then STDOUT should be:
+      """
+      Success: Deleted a total of 1 cron event.
+      """
+
+    When I run `wp cron event list --hook=wp_cli_assoc_hook --format=csv --fields=hook,args`
+    Then STDOUT should be CSV containing:
+      | hook              | args             |
+      | wp_cli_assoc_hook | {"foo":"orange"} |
+    And STDOUT should not contain:
+      """
+      banana
+      """
+
+  @require-wp-5.1
+  Scenario: --due-now with future-scheduled hook succeeds and invalid hook does not leak doing_cron
+    When I run `wp config set DISABLE_WP_CRON true --raw`
+    And I run `wp cron event schedule wp_cli_future_hook '+1 hour' hourly`
+    Then STDOUT should contain:
+      """
+      Success: Scheduled event with hook 'wp_cli_future_hook'
+      """
+
+    When I run `wp cron event run wp_cli_future_hook --due-now`
+    Then STDOUT should be:
+      """
+      Success: Executed a total of 0 cron events.
+      """
+
+    When I run `wp eval 'var_export( get_transient( "doing_cron" ) );'`
+    Then STDOUT should be:
+      """
+      false
+      """
+
+    When I try `wp cron event run wp_cli_nonexistent_hook --due-now`
+    Then STDERR should be:
+      """
+      Error: Invalid cron event 'wp_cli_nonexistent_hook'
+      """
+    And the return code should be 1
+
+    When I run `wp eval 'var_export( get_transient( "doing_cron" ) );'`
+    Then STDOUT should be:
+      """
+      false
+      """
+
+  Scenario: --network --due-now skips a locked site and continues running remaining sites
+    Given a WP multisite subdirectory install
+    And I run `wp site create --slug=site2`
+    And I run `wp site create --slug=site3`
+
+    When I run `wp cron event schedule wp_cli_locked_site1 now`
+    And I run `wp --url=example.com/site2 cron event schedule wp_cli_unlocked_site2 now`
+    And I run `wp eval 'set_transient( "doing_cron", sprintf( "%.22F", microtime( true ) ) );'`
+    Then the return code should be 0
+
+    When I try `wp cron event run --due-now --network --exclude=wp_privacy_delete_old_export_files,wp_privacy_personal_data_cleanup_requests,wp_version_check,wp_update_plugins,wp_update_themes,wp_site_health_scheduled_check,wp_update_user_counts,wp_scheduled_delete,wp_scheduled_auto_draft_delete`
+    Then STDERR should contain:
+      """
+      Warning: A cron event run is already in progress for site 1; skipping.
+      """
+    And STDOUT should not contain:
+      """
+      wp_cli_locked_site1
+      """
+    And STDOUT should contain:
+      """
+      Executed the cron event 'wp_cli_unlocked_site2'
+      """
+    And STDOUT should contain:
+      """
+      Success: Executed a total of 1 cron event across 3 sites.
+      """

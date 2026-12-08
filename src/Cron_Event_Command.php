@@ -39,6 +39,25 @@ class Cron_Event_Command extends WP_CLI_Command {
 	);
 
 	/**
+	 * All available fields for cron events (default and optional).
+	 *
+	 * @var string[]
+	 */
+	private $all_fields = array(
+		'hook',
+		'next_run_gmt',
+		'next_run_relative',
+		'recurrence',
+		'time',
+		'sig',
+		'args',
+		'schedule',
+		'interval',
+		'next_run',
+		'actions',
+	);
+
+	/**
 	 * @var string
 	 */
 	private static $time_format = 'Y-m-d H:i:s';
@@ -114,22 +133,23 @@ class Cron_Event_Command extends WP_CLI_Command {
 			$events = array();
 		}
 
-		// Populate actions field only if requested
+		// Populate actions field only if requested for display or filtering.
 		$requested_fields = $formatter->fields;
-		if ( ! empty( $requested_fields ) && in_array( 'actions', $requested_fields, true ) ) {
+		$needs_actions    = ( ! empty( $requested_fields ) && in_array( 'actions', $requested_fields, true ) )
+			|| 'actions' === $formatter->field
+			|| isset( $assoc_args['actions'] );
+
+		if ( $needs_actions ) {
+			$actions_cache = array();
 			foreach ( $events as $event ) {
-				$event->actions = self::get_hook_actions( $event->hook );
+				if ( ! isset( $actions_cache[ $event->hook ] ) ) {
+					$actions_cache[ $event->hook ] = self::get_hook_actions( $event->hook );
+				}
+				$event->actions = $actions_cache[ $event->hook ];
 			}
 		}
 
-		foreach ( $events as $key => $event ) {
-			foreach ( $this->fields as $field ) {
-				if ( ! empty( $assoc_args[ $field ] ) && $event->{$field} !== $assoc_args[ $field ] ) {
-					unset( $events[ $key ] );
-					break;
-				}
-			}
-		}
+		$events = self::filter_events( $events, $assoc_args, $this->all_fields );
 
 		if ( 'ids' === $formatter->format ) {
 			echo implode( ' ', wp_list_pluck( $events, 'hook' ) );
@@ -211,7 +231,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 		}
 
 		if ( false !== $event ) {
-			WP_CLI::success( sprintf( "Scheduled event with hook '%s' for %s GMT.", $hook, date( self::$time_format, $timestamp ) ) ); //phpcs:ignore WordPress.DateTime.RestrictedFunctions.date_date
+			WP_CLI::success( sprintf( "Scheduled event with hook '%s' for %s GMT.", $hook, gmdate( self::$time_format, $timestamp ) ) );
 		} else {
 			WP_CLI::error( 'Event not scheduled.' );
 		}
@@ -253,14 +273,18 @@ class Cron_Event_Command extends WP_CLI_Command {
 	 *     Success: Executed a total of 2 cron events across 3 sites.
 	 */
 	public function run( $args, $assoc_args ) {
-		$due_now = Utils\get_flag_value( $assoc_args, 'due-now' );
-
-		$network              = Utils\get_flag_value( $assoc_args, 'network' );
-				$lock_timeout = defined( 'WP_CRON_LOCK_TIMEOUT' ) ? WP_CRON_LOCK_TIMEOUT : 60;
+		$due_now      = Utils\get_flag_value( $assoc_args, 'due-now' );
+		$network      = Utils\get_flag_value( $assoc_args, 'network' );
+		$lock_timeout = defined( 'WP_CRON_LOCK_TIMEOUT' ) ? WP_CRON_LOCK_TIMEOUT : 60;
 
 		if ( $network ) {
 			if ( ! is_multisite() ) {
 				WP_CLI::error( 'This is not a multisite installation.' );
+			}
+
+			$valid = self::validate_selection_args( $args, $assoc_args );
+			if ( is_wp_error( $valid ) ) {
+				WP_CLI::error( $valid );
 			}
 
 			$sites = get_sites(
@@ -286,31 +310,30 @@ class Cron_Event_Command extends WP_CLI_Command {
 
 				$doing_cron_value = null;
 
-				if ( $due_now ) {
-					$doing_cron_transient = get_transient( 'doing_cron' );
-					if ( is_numeric( $doing_cron_transient ) && (float) $doing_cron_transient > microtime( true ) - $lock_timeout ) {
-						WP_CLI::warning( 'A cron event run is already in progress; skipping.' );
-						return;
+				try {
+					if ( $due_now ) {
+						$doing_cron_transient = get_transient( 'doing_cron' );
+						if ( is_numeric( $doing_cron_transient ) && (float) $doing_cron_transient > microtime( true ) - $lock_timeout ) {
+							WP_CLI::warning( sprintf( 'A cron event run is already in progress for site %d; skipping.', $site_id ) );
+							continue;
+						}
+						$doing_cron_value = sprintf( '%.22F', microtime( true ) );
+						set_transient( 'doing_cron', $doing_cron_value, $lock_timeout );
 					}
-					$doing_cron_value = sprintf( '%.22F', microtime( true ) );
-					set_transient( 'doing_cron', $doing_cron_value, $lock_timeout );
-				}
 
-				$events = self::get_selected_cron_events( $args, $network_assoc_args );
+					$events = self::get_selected_cron_events( $args, $network_assoc_args, true );
 
-				if ( ! is_wp_error( $events ) ) {
-					$total_executed += self::run_events( $events );
-					if ( $due_now && get_transient( 'doing_cron' ) === $doing_cron_value ) {
+					if ( ! is_wp_error( $events ) ) {
+						$total_executed += self::run_events( $events );
+					} else {
+						WP_CLI::debug( sprintf( 'No events found for site %d: %s', $site_id, $events->get_error_message() ), 'cron' );
+					}
+				} finally {
+					if ( $due_now && null !== $doing_cron_value && get_transient( 'doing_cron' ) === $doing_cron_value ) {
 						delete_transient( 'doing_cron' );
 					}
-				} else {
-					if ( $due_now && get_transient( 'doing_cron' ) === $doing_cron_value ) {
-						delete_transient( 'doing_cron' );
-					}
-					WP_CLI::debug( sprintf( 'No events found for site %d: %s', $site_id, $events->get_error_message() ), 'cron' );
+					restore_current_blog();
 				}
-
-				restore_current_blog();
 			}
 
 			$message = sprintf(
@@ -322,6 +345,11 @@ class Cron_Event_Command extends WP_CLI_Command {
 			);
 			WP_CLI::success( $message );
 			return;
+		}
+
+		$valid = self::validate_selection_args( $args, $assoc_args );
+		if ( is_wp_error( $valid ) ) {
+			WP_CLI::error( $valid );
 		}
 
 		$doing_cron_value = null;
@@ -336,19 +364,25 @@ class Cron_Event_Command extends WP_CLI_Command {
 			set_transient( 'doing_cron', $doing_cron_value, $lock_timeout );
 		}
 
-		$events = self::get_selected_cron_events( $args, $assoc_args );
+		$error    = null;
+		$executed = 0;
 
-		if ( is_wp_error( $events ) ) {
-			if ( $due_now && get_transient( 'doing_cron' ) === $doing_cron_value ) {
+		try {
+			$events = self::get_selected_cron_events( $args, $assoc_args );
+
+			if ( is_wp_error( $events ) ) {
+				$error = $events;
+			} else {
+				$executed = self::run_events( $events );
+			}
+		} finally {
+			if ( $due_now && null !== $doing_cron_value && get_transient( 'doing_cron' ) === $doing_cron_value ) {
 				delete_transient( 'doing_cron' );
 			}
-			WP_CLI::error( $events );
 		}
 
-		$executed = self::run_events( $events );
-
-		if ( $due_now && get_transient( 'doing_cron' ) === $doing_cron_value ) {
-			delete_transient( 'doing_cron' );
+		if ( is_wp_error( $error ) ) {
+			WP_CLI::error( $error );
 		}
 
 		$message = ( 1 === $executed ) ? 'Executed a total of %d cron event.' : 'Executed a total of %d cron events.';
@@ -382,7 +416,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 				if ( ! is_array( $cron ) ) {
 					continue;
 				}
-				if ( isset( $cron[ $hook ] ) ) {
+				if ( isset( $cron[ $hook ] ) && is_array( $cron[ $hook ] ) ) {
 					$event_count += count( $cron[ $hook ] );
 				}
 			}
@@ -398,7 +432,11 @@ class Cron_Event_Command extends WP_CLI_Command {
 			WP_CLI::error( sprintf( "Failed to unschedule events for hook '%s'.", $hook ) );
 		}
 
-		$count = ( is_int( $unscheduled ) && $unscheduled > 0 ) ? $unscheduled : $event_count;
+		if ( 0 === $unscheduled ) {
+			WP_CLI::error( sprintf( "No events found for hook '%s'.", $hook ) );
+		}
+
+		$count = is_int( $unscheduled ) ? $unscheduled : $event_count;
 
 		WP_CLI::success(
 			sprintf(
@@ -441,7 +479,8 @@ class Cron_Event_Command extends WP_CLI_Command {
 	 *     Success: Deleted a total of 1 cron event.
 	 */
 	public function delete( $args, $assoc_args ) {
-		$match_args = Utils\get_flag_value( $assoc_args, 'match-args' );
+		$match_args   = Utils\get_flag_value( $assoc_args, 'match-args' );
+		$decoded_args = array();
 
 		if ( null !== $match_args ) {
 			if ( 1 !== count( $args ) ) {
@@ -452,23 +491,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 				WP_CLI::error( 'The --match-args parameter cannot be combined with --all or --due-now.' );
 			}
 
-			$trimmed_match_args = ltrim( $match_args );
-
-			// Only JSON-decode when the value clearly looks like JSON:
-			// - starts with '[' for arrays
-			// - starts with '"' for explicitly quoted strings
-			if ( '' !== $trimmed_match_args && ( '[' === $trimmed_match_args[0] || '"' === $trimmed_match_args[0] ) ) {
-				$decoded_args = json_decode( $match_args, true );
-				if ( null === $decoded_args && JSON_ERROR_NONE !== json_last_error() ) {
-					// Not valid JSON — treat as a single string argument wrapped in an array.
-					$decoded_args = array( $match_args );
-				} elseif ( ! is_array( $decoded_args ) ) {
-					$decoded_args = array( $decoded_args );
-				}
-			} else {
-				// Treat non-JSON-looking values as a single string argument.
-				$decoded_args = array( $match_args );
-			}
+			$decoded_args = self::parse_match_args( (string) $match_args );
 		}
 
 		$events = self::get_selected_cron_events( $args, $assoc_args );
@@ -497,7 +520,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 		}
 
 		$message = sprintf( 'Deleted a total of %d %s.', $deleted, Utils\pluralize( 'cron event', $deleted ) );
-		WP_CLI::success( sprintf( $message, $deleted ) );
+		WP_CLI::success( $message );
 	}
 
 	/**
@@ -537,7 +560,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 			define( 'DOING_CRON', true );
 		}
 
-		if ( false !== $event->schedule ) {
+		if ( $event->schedule ) {
 			wp_reschedule_event( $event->time, $event->schedule, $event->hook, $event->args );
 		}
 
@@ -562,22 +585,36 @@ class Cron_Event_Command extends WP_CLI_Command {
 			return false;
 		}
 
-		wp_unschedule_event( $event->time, $event->hook, $event->args );
-		return true;
+		$result = wp_unschedule_event( $event->time, $event->hook, $event->args );
+		return false !== $result;
 	}
 
 	/**
 	 * Callback function to format a cron event.
 	 *
-	 * @param stdClass $event The event.
+	 * @param stdClass   $event     The event.
+	 * @param array|null $schedules Optional pre-fetched schedules from `wp_get_schedules()`.
 	 * @return stdClass The formatted event object.
 	 */
-	protected static function format_event( stdClass $event ) {
+	protected static function format_event( stdClass $event, $schedules = null ) {
 
-		$schedules                = wp_get_schedules();
-		$event->recurrence        = ( isset( $schedules[ $event->schedule ] ) ) ? self::interval( $event->interval ) : 'Non-repeating';
-		$event->next_run          = get_date_from_gmt( date( 'Y-m-d H:i:s', $event->time ), self::$time_format ); //phpcs:ignore WordPress.DateTime.RestrictedFunctions.date_date
-		$event->next_run_gmt      = date( self::$time_format, $event->time ); //phpcs:ignore WordPress.DateTime.RestrictedFunctions.date_date
+		if ( null === $schedules ) {
+			$schedules = wp_get_schedules();
+		}
+
+		if (
+			( is_string( $event->schedule ) || is_int( $event->schedule ) ) &&
+			'' !== $event->schedule &&
+			isset( $schedules[ $event->schedule ] )
+		) {
+			$interval          = ! empty( $event->interval ) ? $event->interval : Utils\get_flag_value( $schedules[ $event->schedule ], 'interval', 0 );
+			$event->recurrence = ( is_numeric( $interval ) && $interval > 0 ) ? self::interval( (int) $interval ) : 'Non-repeating';
+		} else {
+			$event->recurrence = 'Non-repeating';
+		}
+
+		$event->next_run          = get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $event->time ), self::$time_format );
+		$event->next_run_gmt      = gmdate( self::$time_format, $event->time );
 		$event->next_run_relative = self::interval( $event->time - time() );
 		$event->actions           = '';
 
@@ -587,6 +624,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 	/**
 	 * Fetches an array of scheduled cron events.
 	 *
+	 * @param bool $is_due_now Whether to fetch only cron events due right now.
 	 * @return array|WP_Error An array of event objects, or a WP_Error object if there are no events scheduled.
 	 */
 	protected static function get_cron_events( $is_due_now = false ) {
@@ -619,15 +657,26 @@ class Cron_Event_Command extends WP_CLI_Command {
 				continue;
 			}
 
+			if ( ! is_array( $hooks ) ) {
+				continue;
+			}
+
 			foreach ( $hooks as $hook => $hook_events ) {
+				if ( ! is_array( $hook_events ) ) {
+					continue;
+				}
+
 				foreach ( $hook_events as $sig => $data ) {
+					if ( ! is_array( $data ) ) {
+						continue;
+					}
 
 					$events[] = (object) array(
 						'hook'     => $hook,
 						'time'     => $time,
 						'sig'      => $sig,
-						'args'     => $data['args'],
-						'schedule' => $data['schedule'],
+						'args'     => isset( $data['args'] ) && is_array( $data['args'] ) ? $data['args'] : array(),
+						'schedule' => isset( $data['schedule'] ) ? $data['schedule'] : false,
 						'interval' => Utils\get_flag_value( $data, 'interval' ),
 					);
 
@@ -635,20 +684,76 @@ class Cron_Event_Command extends WP_CLI_Command {
 			}
 		}
 
-		$events = array_map( 'Cron_Event_Command::format_event', $events );
+		if ( ! empty( $events ) ) {
+			$schedules = wp_get_schedules();
+			foreach ( $events as $index => $event ) {
+				$events[ $index ] = self::format_event( $event, $schedules );
+			}
+		}
 
 		return $events;
 	}
 
 	/**
+	 * Validates the selection arguments for cron event commands.
+	 *
+	 * @param array $args       A list of event hook names.
+	 * @param array $assoc_args An associative list of CLI parameters.
+	 * @return true|WP_Error True if valid, WP_Error otherwise.
+	 */
+	protected static function validate_selection_args( $args, $assoc_args ) {
+		$due_now = Utils\get_flag_value( $assoc_args, 'due-now' );
+		$all     = Utils\get_flag_value( $assoc_args, 'all' );
+
+		if ( empty( $args ) && ! $due_now && ! $all ) {
+			return new WP_Error( 'missing_args', 'Please specify one or more cron events, or use --due-now/--all.' );
+		}
+
+		if ( ! empty( $args ) && $all ) {
+			return new WP_Error( 'invalid_args', 'Please either specify cron events, or use --all.' );
+		}
+
+		if ( $due_now && $all ) {
+			return new WP_Error( 'invalid_args', 'Please use either --due-now or --all.' );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Fetches all unique hook names currently present in the cron array.
+	 *
+	 * @return string[] List of scheduled hook names.
+	 */
+	protected static function get_all_scheduled_hooks() {
+		$crons = _get_cron_array();
+		if ( ! is_array( $crons ) ) {
+			return array();
+		}
+
+		$hooks = array();
+		foreach ( $crons as $time => $time_hooks ) {
+			if ( is_string( $time ) || ! is_array( $time_hooks ) ) {
+				continue;
+			}
+			foreach ( array_keys( $time_hooks ) as $hook ) {
+				$hooks[ $hook ] = true;
+			}
+		}
+
+		return array_map( 'strval', array_keys( $hooks ) );
+	}
+
+	/**
 	 * Fetches an array of scheduled cron events selected by the user.
 	 *
-	 * @param array $args       A list of event names
-	 * @param array $assoc_args An associative list of CLI parameters
+	 * @param array $args                A list of event names.
+	 * @param array $assoc_args          An associative list of CLI parameters.
+	 * @param bool  $allow_missing_hooks Whether to allow requested hook names that are not scheduled on the current site.
 	 *
-	 * @return array|WP_Error An array of objects, or a WP_Error object is there are no events scheduled.
+	 * @return array|WP_Error An array of objects, or a WP_Error object if validation fails or there are no events scheduled.
 	 */
-	protected static function get_selected_cron_events( $args, $assoc_args ) {
+	protected static function get_selected_cron_events( $args, $assoc_args, $allow_missing_hooks = false ) {
 		$due_now = Utils\get_flag_value( $assoc_args, 'due-now' );
 		$all     = Utils\get_flag_value( $assoc_args, 'all' );
 
@@ -657,16 +762,9 @@ class Cron_Event_Command extends WP_CLI_Command {
 		 */
 		$exclude = Utils\get_flag_value( $assoc_args, 'exclude' );
 
-		if ( empty( $args ) && ! $due_now && ! $all ) {
-			WP_CLI::error( 'Please specify one or more cron events, or use --due-now/--all.' );
-		}
-
-		if ( ! empty( $args ) && $all ) {
-			WP_CLI::error( 'Please either specify cron events, or use --all.' );
-		}
-
-		if ( $due_now && $all ) {
-			WP_CLI::error( 'Please use either --due-now or --all.' );
+		$valid = self::validate_selection_args( $args, $assoc_args );
+		if ( is_wp_error( $valid ) ) {
+			return $valid;
 		}
 
 		$events = self::get_cron_events( $due_now );
@@ -675,10 +773,28 @@ class Cron_Event_Command extends WP_CLI_Command {
 			return $events;
 		}
 
-		$hooks = wp_list_pluck( $events, 'hook' );
-		foreach ( $args as $hook ) {
-			if ( ! in_array( $hook, $hooks, true ) ) {
-				WP_CLI::error( sprintf( "Invalid cron event '%s'", $hook ) );
+		if ( ! $allow_missing_hooks && ! empty( $args ) ) {
+			$hooks     = wp_list_pluck( $events, 'hook' );
+			$all_hooks = null;
+
+			foreach ( $args as $hook ) {
+				if ( in_array( $hook, $hooks, true ) ) {
+					continue;
+				}
+
+				// When --due-now is set, get_cron_events( true ) only returns ready jobs on
+				// WordPress >= 5.1. Check all scheduled hooks so a valid hook scheduled in the
+				// future is not rejected as invalid.
+				if ( $due_now ) {
+					if ( null === $all_hooks ) {
+						$all_hooks = self::get_all_scheduled_hooks();
+					}
+					if ( in_array( $hook, $all_hooks, true ) ) {
+						continue;
+					}
+				}
+
+				return new WP_Error( 'invalid_event', sprintf( "Invalid cron event '%s'", $hook ) );
 			}
 		}
 
@@ -719,6 +835,85 @@ class Cron_Event_Command extends WP_CLI_Command {
 		}
 
 		return $events;
+	}
+
+	/**
+	 * Filters a list of cron event objects against CLI field filter arguments.
+	 *
+	 * @param array<int|string, stdClass> $events     List of formatted cron event objects.
+	 * @param array<string, mixed>        $assoc_args Associative CLI arguments.
+	 * @param string[]                    $fields     Allowed filterable field names.
+	 * @return array<int|string, stdClass> Filtered cron events.
+	 */
+	protected static function filter_events( array $events, array $assoc_args, array $fields ) {
+		foreach ( $events as $key => $event ) {
+			foreach ( $fields as $field ) {
+				if ( ! isset( $assoc_args[ $field ] ) || '' === $assoc_args[ $field ] ) {
+					continue;
+				}
+
+				if ( ! property_exists( $event, $field ) ) {
+					unset( $events[ $key ] );
+					break;
+				}
+
+				$event_value  = $event->{$field};
+				$filter_value = $assoc_args[ $field ];
+
+				if ( is_array( $event_value ) ) {
+					$encoded = function_exists( 'wp_json_encode' ) ? wp_json_encode( $event_value ) : json_encode( $event_value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Fallback when running unit tests without WordPress.
+					if ( $encoded !== $filter_value ) {
+						unset( $events[ $key ] );
+						break;
+					}
+				} elseif ( is_bool( $event_value ) || null === $event_value ) {
+					unset( $events[ $key ] );
+					break;
+				} elseif ( is_scalar( $event_value ) && is_scalar( $filter_value ) ) {
+					if ( (string) $event_value !== (string) $filter_value ) {
+						unset( $events[ $key ] );
+						break;
+					}
+				} elseif ( $event_value !== $filter_value ) {
+					unset( $events[ $key ] );
+					break;
+				}
+			}
+		}
+
+		return $events;
+	}
+
+	/**
+	 * Parses the `--match-args` parameter value into an array of arguments to compare.
+	 *
+	 * @param string $match_args Raw value passed to `--match-args`.
+	 * @return array Parsed argument array for strict comparison against `$event->args`.
+	 */
+	protected static function parse_match_args( $match_args ) {
+		$trimmed_match_args = ltrim( $match_args );
+
+		// Only JSON-decode when the value clearly looks like JSON:
+		// - starts with '[' for indexed arrays
+		// - starts with '{' for associative arrays (JSON objects)
+		// - starts with '"' for explicitly quoted strings
+		if (
+			'' !== $trimmed_match_args &&
+			( '[' === $trimmed_match_args[0] || '{' === $trimmed_match_args[0] || '"' === $trimmed_match_args[0] )
+		) {
+			$decoded_args = json_decode( $match_args, true );
+			if ( null === $decoded_args && JSON_ERROR_NONE !== json_last_error() ) {
+				// Not valid JSON — treat as a single string argument wrapped in an array.
+				return array( $match_args );
+			}
+			if ( ! is_array( $decoded_args ) ) {
+				return array( $decoded_args );
+			}
+			return $decoded_args;
+		}
+
+		// Treat non-JSON-looking values as a single string argument.
+		return array( $match_args );
 	}
 
 	/**
@@ -800,17 +995,10 @@ class Cron_Event_Command extends WP_CLI_Command {
 	 * @return string A comma-separated list of action callbacks, or 'None' if no actions are registered.
 	 */
 	protected static function get_hook_actions( $hook_name ) {
-		static $cache = array();
-
-		if ( isset( $cache[ $hook_name ] ) ) {
-			return $cache[ $hook_name ];
-		}
-
 		global $wp_filter;
 
 		if ( ! isset( $wp_filter[ $hook_name ] ) ) {
-			$cache[ $hook_name ] = 'None';
-			return $cache[ $hook_name ];
+			return 'None';
 		}
 
 		$hook = $wp_filter[ $hook_name ];
@@ -823,9 +1011,8 @@ class Cron_Event_Command extends WP_CLI_Command {
 			$callbacks = $hook;
 		}
 
-		if ( empty( $callbacks ) ) {
-			$cache[ $hook_name ] = 'None';
-			return $cache[ $hook_name ];
+		if ( ! is_array( $callbacks ) || empty( $callbacks ) ) {
+			return 'None';
 		}
 
 		ksort( $callbacks );
@@ -834,8 +1021,11 @@ class Cron_Event_Command extends WP_CLI_Command {
 
 		// Iterate through all priorities
 		foreach ( $callbacks as $priority => $priority_callbacks ) {
+			if ( ! is_array( $priority_callbacks ) ) {
+				continue;
+			}
 			foreach ( $priority_callbacks as $callback_info ) {
-				if ( ! isset( $callback_info['function'] ) ) {
+				if ( ! is_array( $callback_info ) || ! isset( $callback_info['function'] ) ) {
 					continue;
 				}
 				$callback  = $callback_info['function'];
@@ -843,21 +1033,25 @@ class Cron_Event_Command extends WP_CLI_Command {
 			}
 		}
 
-		$result              = empty( $actions ) ? 'None' : implode( ', ', $actions );
-		$cache[ $hook_name ] = $result;
-		return $cache[ $hook_name ];
+		return empty( $actions ) ? 'None' : implode( ', ', $actions );
 	}
 
 	/**
 	 * Formats a callback into a readable string.
 	 *
-	 * @param callable $callback The callback to format.
+	 * @param mixed $callback The callback to format.
 	 * @return string A formatted string representing the callback.
 	 */
 	protected static function format_callback( $callback ) {
 		if ( is_string( $callback ) ) {
 			return $callback;
-		} elseif ( is_array( $callback ) && count( $callback ) === 2 ) {
+		} elseif (
+			is_array( $callback ) &&
+			count( $callback ) === 2 &&
+			isset( $callback[0], $callback[1] ) &&
+			( is_object( $callback[0] ) || is_string( $callback[0] ) ) &&
+			is_string( $callback[1] )
+		) {
 			$class  = $callback[0];
 			$method = $callback[1];
 
