@@ -78,8 +78,8 @@ class Cron_Command extends WP_CLI_Command {
 			),
 		);
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Calling native WordPress hook.
-		$cron_request = apply_filters( 'cron_request', $cron_request_array );
+		// @phpstan-ignore WPCompat.parameterNotAvailable.applyfilters.args
+		$cron_request = apply_filters( 'cron_request', $cron_request_array, $doing_wp_cron ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Calling native WordPress hook.
 
 		# Enforce a blocking request in case something that's hooked onto the 'cron_request' filter sets it to false
 		$cron_request['args']['blocking'] = true;

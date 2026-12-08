@@ -268,6 +268,42 @@ Feature: Manage WP-Cron events and schedules
     When I run `awk '!/JIT/' {RUN_DIR}/server.log 2>/dev/null || true`
     Then STDOUT should be empty
 
+  @skip-windows
+  Scenario: Testing WP-Cron with a two-argument cron_request filter
+    Given a php.ini file:
+      """
+      error_log = {RUN_DIR}/server.log
+      log_errors = on
+      """
+    And I launch in the background `wp server --host=localhost --port=8082 --config=php.ini`
+    And a wp-content/mu-plugins/cron_request_two_args.php file:
+      """
+      <?php
+      add_filter(
+          'cron_request',
+          static function ( $cron_request_array, $doing_wp_cron ) {
+              if ( empty( $doing_wp_cron ) || $doing_wp_cron !== $cron_request_array['key'] ) {
+                  throw new RuntimeException( 'Missing or mismatched $doing_wp_cron argument.' );
+              }
+              $cron_request_array['url']               = 'http://localhost:8082';
+              $cron_request_array['args']['sslverify'] = false;
+              return $cron_request_array;
+          },
+          10,
+          2
+      );
+      """
+
+    When I run `wp cron test`
+    Then STDOUT should contain:
+      """
+      Success: WP-Cron spawning is working as expected.
+      """
+    And STDERR should not contain:
+      """
+      Error:
+      """
+
   Scenario: Run multiple cron events
     When I try `wp cron event run`
     Then STDERR should be:
