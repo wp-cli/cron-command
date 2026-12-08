@@ -559,7 +559,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 
 		$value = array_map( array( __CLASS__, 'normalize_args' ), $value );
 		if ( array_keys( $value ) !== range( 0, count( $value ) - 1 ) ) {
-			ksort( $value );
+			ksort( $value, SORT_STRING );
 		}
 
 		return $value;
