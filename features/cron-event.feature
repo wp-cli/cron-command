@@ -365,6 +365,16 @@ Feature: Manage WP Cron events
       wp_cli_filter_single
       """
 
+    When I run `wp cron event list --schedule=false --fields=hook --format=csv`
+    Then STDOUT should contain:
+      """
+      wp_cli_filter_single
+      """
+    And STDOUT should not contain:
+      """
+      wp_cli_filter_hook
+      """
+
     When I run `wp cron event list --interval=3600 --fields=hook --format=csv`
     Then STDOUT should contain:
       """
@@ -396,7 +406,7 @@ Feature: Manage WP Cron events
       Success: Deleted a total of 1 cron event.
       """
 
-    When I run `wp cron event list --hook=wp_cli_assoc_hook --format=csv --fields=hook,args`
+    When I run `wp cron event list --hook=wp_cli_assoc_hook --args='{"foo": "orange"}' --format=csv --fields=hook,args`
     Then STDOUT should be CSV containing:
       | hook              | args             |
       | wp_cli_assoc_hook | {"foo":"orange"} |
@@ -467,9 +477,10 @@ Feature: Manage WP Cron events
       """
 
     When I run `wp eval 'delete_transient( "doing_cron" );'`
-    And I try `wp cron event run wp_cli_nonexistent_network_hook --due-now --network`
+    And I try `wp cron event run wp_cli_locked_site1 wp_cli_nonexistent_network_hook --due-now --network`
     Then STDERR should be:
       """
       Error: Invalid cron event 'wp_cli_nonexistent_network_hook'
       """
+    And STDOUT should be empty
     And the return code should be 1

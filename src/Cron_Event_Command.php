@@ -304,8 +304,34 @@ class Cron_Event_Command extends WP_CLI_Command {
 
 			$total_executed  = 0;
 			$site_count      = count( $sites );
-			$found_hooks     = array();
 			$requested_hooks = array_values( array_unique( $args ) );
+
+			if ( ! empty( $requested_hooks ) ) {
+				$found_hooks = array();
+				foreach ( $sites as $site_id ) {
+					switch_to_blog( $site_id );
+					try {
+						$site_hooks = self::get_all_scheduled_hooks();
+						foreach ( $requested_hooks as $hook ) {
+							if ( in_array( $hook, $site_hooks, true ) ) {
+								$found_hooks[ $hook ] = true;
+							}
+						}
+					} finally {
+						restore_current_blog();
+					}
+
+					if ( count( $found_hooks ) === count( $requested_hooks ) ) {
+						break;
+					}
+				}
+
+				foreach ( $requested_hooks as $hook ) {
+					if ( ! isset( $found_hooks[ $hook ] ) ) {
+						WP_CLI::error( sprintf( "Invalid cron event '%s'", $hook ) );
+					}
+				}
+			}
 
 			foreach ( $sites as $site_id ) {
 				switch_to_blog( $site_id );
@@ -313,15 +339,6 @@ class Cron_Event_Command extends WP_CLI_Command {
 				$doing_cron_value = null;
 
 				try {
-					if ( ! empty( $requested_hooks ) ) {
-						$site_hooks = self::get_all_scheduled_hooks();
-						foreach ( $requested_hooks as $hook ) {
-							if ( in_array( $hook, $site_hooks, true ) ) {
-								$found_hooks[ $hook ] = true;
-							}
-						}
-					}
-
 					if ( $due_now ) {
 						$doing_cron_transient = get_transient( 'doing_cron' );
 						if ( is_numeric( $doing_cron_transient ) && (float) $doing_cron_transient > microtime( true ) - $lock_timeout ) {
@@ -344,12 +361,6 @@ class Cron_Event_Command extends WP_CLI_Command {
 						delete_transient( 'doing_cron' );
 					}
 					restore_current_blog();
-				}
-			}
-
-			foreach ( $requested_hooks as $hook ) {
-				if ( ! isset( $found_hooks[ $hook ] ) ) {
-					WP_CLI::error( sprintf( "Invalid cron event '%s'", $hook ) );
 				}
 			}
 
@@ -713,11 +724,16 @@ class Cron_Event_Command extends WP_CLI_Command {
 						continue;
 					}
 
+					if ( ! isset( $data['args'] ) || ! is_array( $data['args'] ) ) {
+						WP_CLI::warning( sprintf( 'Ignoring malformed cron event "%s".', $hook ) );
+						continue;
+					}
+
 					$events[] = (object) array(
 						'hook'     => $hook,
 						'time'     => $time,
 						'sig'      => $sig,
-						'args'     => isset( $data['args'] ) && is_array( $data['args'] ) ? $data['args'] : array(),
+						'args'     => $data['args'],
 						'schedule' => isset( $data['schedule'] ) ? $data['schedule'] : false,
 						'interval' => Utils\get_flag_value( $data, 'interval' ),
 					);
@@ -903,12 +919,25 @@ class Cron_Event_Command extends WP_CLI_Command {
 				$filter_value = $assoc_args[ $field ];
 
 				if ( is_array( $event_value ) ) {
-					$encoded = function_exists( 'wp_json_encode' ) ? wp_json_encode( $event_value ) : json_encode( $event_value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Fallback when running unit tests without WordPress.
-					if ( $encoded !== $filter_value ) {
+					if ( ! is_string( $filter_value ) ) {
 						unset( $events[ $key ] );
 						break;
 					}
-				} elseif ( is_bool( $event_value ) || null === $event_value ) {
+					$decoded_filter = json_decode( $filter_value, true );
+					if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded_filter ) ) {
+						unset( $events[ $key ] );
+						break;
+					}
+					if ( self::normalize_args( $event_value ) !== self::normalize_args( $decoded_filter ) ) {
+						unset( $events[ $key ] );
+						break;
+					}
+				} elseif ( is_bool( $event_value ) ) {
+					if ( ! is_scalar( $filter_value ) || ( $event_value ? 'true' : 'false' ) !== (string) $filter_value ) {
+						unset( $events[ $key ] );
+						break;
+					}
+				} elseif ( null === $event_value ) {
 					unset( $events[ $key ] );
 					break;
 				} elseif ( is_scalar( $event_value ) && is_scalar( $filter_value ) ) {
