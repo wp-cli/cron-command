@@ -117,9 +117,15 @@ class Cron_Schedule_Command extends WP_CLI_Command {
 	/**
 	 * Callback function to sort the cron schedule array by interval.
 	 *
+	 * @param array $a First schedule to compare.
+	 * @param array $b Second schedule to compare.
+	 * @return int Negative if $a < $b, zero if equal, positive if $a > $b.
 	 */
 	protected static function sort( array $a, array $b ) {
-		return $a['interval'] - $b['interval'];
+		$a_interval = isset( $a['interval'] ) && is_numeric( $a['interval'] ) ? $a['interval'] + 0 : 0;
+		$b_interval = isset( $b['interval'] ) && is_numeric( $b['interval'] ) ? $b['interval'] + 0 : 0;
+
+		return $a_interval <=> $b_interval;
 	}
 
 	private function get_formatter( &$assoc_args ) {
