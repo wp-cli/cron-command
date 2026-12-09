@@ -510,6 +510,7 @@ Feature: Manage WP-Cron events and schedules
                   ),
               ),
           ),
+          'version' => 2,
       );
       update_option( 'cron', $val );
       """
