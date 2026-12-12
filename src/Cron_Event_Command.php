@@ -586,7 +586,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 		$executed = 0;
 
 		foreach ( $events as $event ) {
-			WP_CLI::debug( sprintf( "Beginning execution of cron event '%s'.", $event->hook ), 'cron' );
+			WP_CLI::debug( sprintf( "Beginning execution of cron event '%s' at %s UTC.", $event->hook, gmdate( 'Y-m-d H:i:s' ) ), 'cron' );
 			$start = microtime( true );
 			self::run_event( $event );
 			$total = round( microtime( true ) - $start, 3 );
