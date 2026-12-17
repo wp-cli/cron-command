@@ -303,7 +303,11 @@ Feature: Manage WP Cron events
       """
     And STDERR should contain:
       """
-      Debug: Beginning execution of cron event 'wp_version_check'
+      Debug: Beginning execution of cron event 'wp_version_check' at
+      """
+    And STDERR should contain:
+      """
+      UTC.
       """
 
   Scenario: --due-now respects the doing_cron transient and skips when another run is in progress
