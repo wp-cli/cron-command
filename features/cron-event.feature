@@ -415,7 +415,8 @@ Feature: Manage WP Cron events
       banana
       """
 
-    When I run `wp eval 'wp_schedule_single_event( time() + 1200, "wp_cli_obj_hook", array( (object) array( "b" => 2, "a" => 1 ) ) );'`
+    # Avoid "=>" here: cmd.exe on Windows would treat ">" as an output redirection.
+    When I run `wp eval 'wp_schedule_single_event( time() + 1200, "wp_cli_obj_hook", array( (object) array_combine( array( "b", "a" ), array( 2, 1 ) ) ) );'`
     And I run `wp cron event list --hook=wp_cli_obj_hook --args='[{"a": 1, "b": 2}]' --format=csv --fields=hook,args`
     Then STDOUT should be CSV containing:
       | hook            | args            |

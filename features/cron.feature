@@ -264,8 +264,9 @@ Feature: Manage WP-Cron events and schedules
     # Normally we would simply check for the log file to not exist. However, when running with Xdebug for code coverage purposes,
     # the following warning might be added to the log file:
     # PHP Warning: JIT is incompatible with third party extensions that override zend_execute_ex(). JIT disabled. in Unknown on line 0
+    # Similarly, PHP startup warnings (e.g. an extension that fails to load) are unrelated to WP-Cron.
     # This workaround checks for any other possible entries in the log file.
-    When I run `awk '!/JIT/' {RUN_DIR}/server.log 2>/dev/null || true`
+    When I run `awk '!/JIT|PHP Startup/' {RUN_DIR}/server.log 2>/dev/null || true`
     Then STDOUT should be empty
 
   @skip-windows
@@ -608,10 +609,12 @@ Feature: Manage WP-Cron events and schedules
       wp_cli_test_event_2
       """
 
-    When I run `wp cron event schedule wp_cli_test_event_1 '+1 hour 5 minutes' hourly`
+    # Use a different offset than the wp_cli_test_event_2 event that is still scheduled from above.
+    # Scheduling an identical event within the same second is a no-op that WordPress reports as a failure.
+    When I run `wp cron event schedule wp_cli_test_event_1 '+2 hours' hourly`
     Then STDOUT should not be empty
 
-    When I run `wp cron event schedule wp_cli_test_event_2 '+1 hour 5 minutes' hourly`
+    When I run `wp cron event schedule wp_cli_test_event_2 '+2 hours' hourly`
     Then STDOUT should not be empty
 
     When I run `wp cron event delete --all --exclude=wp_cli_test_event_1`
