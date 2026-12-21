@@ -301,14 +301,7 @@ Feature: Manage WP Cron events
       """
       Executed a total of 1 cron event
       """
-    And STDERR should contain:
-      """
-      Debug: Beginning execution of cron event 'wp_version_check' at
-      """
-    And STDERR should contain:
-      """
-      UTC.
-      """
+    And STDERR should match /Debug: Beginning execution of cron event 'wp_version_check' at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\./
 
   Scenario: --due-now respects the doing_cron transient and skips when another run is in progress
     When I run `wp cron event schedule wp_cli_test_event_lock now hourly`
