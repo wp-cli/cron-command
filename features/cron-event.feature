@@ -565,3 +565,22 @@ Feature: Manage WP Cron events
       """
       Success: Deleted a total of 1 cron event.
       """
+
+  Scenario Outline: Reject non-positive event timestamps without scheduling a job
+    When I try `wp cron event schedule wp_cli_invalid_time <timestamp>`
+    Then STDERR should contain:
+      """
+      Error: '<timestamp>' is not a valid datetime.
+      """
+    And the return code should be 1
+
+    When I run `wp cron event list --field=hook`
+    Then STDOUT should not contain:
+      """
+      wp_cli_invalid_time
+      """
+
+    Examples:
+      | timestamp   |
+      | 0           |
+      | -2000000000 |

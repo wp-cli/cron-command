@@ -167,7 +167,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 	 * : The hook name.
 	 *
 	 * [<next-run>]
-	 * : A Unix timestamp or an English textual datetime description compatible with `strtotime()`. Defaults to now.
+	 * : A positive Unix timestamp or an English textual datetime description compatible with `strtotime()`. Defaults to now.
 	 *
 	 * [<recurrence>]
 	 * : How often the event should recur. See `wp cron schedule list` for available schedule names. Defaults to no recurrence.
@@ -202,15 +202,15 @@ class Cron_Event_Command extends WP_CLI_Command {
 		$next_run   = Utils\get_flag_value( $args, 1, 'now' );
 		$recurrence = Utils\get_flag_value( $args, 2, false );
 
-		if ( empty( $next_run ) ) {
+		if ( '' === $next_run ) {
 			$timestamp = time();
 		} elseif ( is_numeric( $next_run ) ) {
-			$timestamp = absint( $next_run );
+			$timestamp = (int) $next_run;
 		} else {
 			$timestamp = strtotime( $next_run );
 		}
 
-		if ( ! $timestamp ) {
+		if ( false === $timestamp || $timestamp <= 0 ) {
 			WP_CLI::error( sprintf( "'%s' is not a valid datetime.", $next_run ) );
 		}
 
