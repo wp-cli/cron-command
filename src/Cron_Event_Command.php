@@ -593,7 +593,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 			++$executed;
 			WP_CLI::log( sprintf( "Executed the cron event '%s' in %ss.", $event->hook, $total ) );
 			if ( ! empty( $event->args ) ) {
-				WP_CLI::debug( sprintf( 'Arguments: %s', wp_json_encode( $event->args ) ), 'cron' );
+				WP_CLI::debug( sprintf( 'Arguments: %s', (string) wp_json_encode( $event->args ) ), 'cron' );
 			}
 		}
 
@@ -1042,10 +1042,10 @@ class Cron_Event_Command extends WP_CLI_Command {
 		// so there's only two bits of calculation below:
 
 		$i = 0;
-		$j = 0;
+		$j = count( $chunks );
 
 		// step one: the first chunk
-		for ( $i = 0, $j = count( $chunks ); $i < $j; $i++ ) {
+		for ( ; $i < $j; $i++ ) {
 			$seconds = $chunks[ $i ][0];
 			$name    = $chunks[ $i ][1];
 
@@ -1057,7 +1057,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 		}
 
 		// Set output var.
-		$output = sprintf( '%d %s', $count, Utils\pluralize( $name, absint( $count ) ) );
+		$output = sprintf( '%d %s', (int) $count, Utils\pluralize( $name, absint( $count ) ) );
 
 		// Step two: the second chunk.
 		if ( $i + 1 < $j ) {
@@ -1067,7 +1067,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 			$count2 = floor( ( $since - ( $seconds * $count ) ) / $seconds2 );
 			if ( floatval( 0 ) !== $count2 ) {
 				// Add to output var.
-				$output .= ' ' . sprintf( '%d %s', $count2, Utils\pluralize( $name2, absint( $count2 ) ) );
+				$output .= ' ' . sprintf( '%d %s', (int) $count2, Utils\pluralize( $name2, absint( $count2 ) ) );
 			}
 		}
 
@@ -1110,7 +1110,7 @@ class Cron_Event_Command extends WP_CLI_Command {
 		$actions = array();
 
 		// Iterate through all priorities
-		foreach ( $callbacks as $priority => $priority_callbacks ) {
+		foreach ( $callbacks as $priority_callbacks ) {
 			if ( ! is_array( $priority_callbacks ) ) {
 				continue;
 			}
