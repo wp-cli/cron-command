@@ -1042,10 +1042,10 @@ class Cron_Event_Command extends WP_CLI_Command {
 		// so there's only two bits of calculation below:
 
 		$i = 0;
-		$j = 0;
+		$j = count( $chunks );
 
 		// step one: the first chunk
-		for ( $i = 0, $j = count( $chunks ); $i < $j; $i++ ) {
+		for ( ; $i < $j; $i++ ) {
 			$seconds = $chunks[ $i ][0];
 			$name    = $chunks[ $i ][1];
 
