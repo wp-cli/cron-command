@@ -1,0 +1,13 @@
+# Opts this package into the static analysis of the PHP blocks in its feature files.
+#
+# The defaults in `wp-cli/wp-cli-tests` (`phpstan/feature-files.neon`) are applied
+# first, so this file only needs to hold package-specific overrides.
+
+parameters:
+	ignoreErrors:
+		# cron-event.feature intentionally calls an undefined function to trigger a fatal
+		# error and verify that registered shutdown functions run.
+		-
+			identifier: function.notFound
+			message: '#^Function breakthings not found\.$#'
+			path: '*/cron-event.feature_L*.php'
