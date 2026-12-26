@@ -330,6 +330,206 @@ Feature: Manage WP Cron events
       Executed the cron event 'wp_cli_test_event_lock'
       """
 
+  Scenario: --due-now stops when another cron process takes the lock during an event
+    Given a wp-content/mu-plugins/test-cron-lock.php file:
+      """
+      <?php
+      // Write to the database directly, like another process would, to leave the caches of this one untouched.
+      function wp_cli_take_lock() {
+          global $wpdb;
+          if ( wp_using_ext_object_cache() ) {
+              wp_cache_set( 'doing_cron', '9999999999.5', 'transient' );
+          } else {
+              $wpdb->update( $wpdb->options, array( 'option_value' => '9999999999.5' ), array( 'option_name' => '_transient_doing_cron' ) );
+          }
+      }
+      function wp_cli_release_lock() {
+          global $wpdb;
+          if ( wp_using_ext_object_cache() ) {
+              wp_cache_delete( 'doing_cron', 'transient' );
+          } else {
+              $wpdb->delete( $wpdb->options, array( 'option_name' => '_transient_doing_cron' ) );
+          }
+      }
+      add_action( 'wp_cli_lock_taken', 'wp_cli_take_lock' );
+      add_action( 'wp_cli_lock_released', 'wp_cli_release_lock' );
+      """
+    And I run `wp eval 'wp_schedule_single_event( time() - 7200, "wp_cli_lock_taken" );'`
+    And I run `wp eval 'wp_schedule_single_event( time() - 3600, "wp_cli_after_lock" );'`
+
+    When I try `wp cron event run --due-now`
+    Then STDOUT should contain:
+      """
+      Executed the cron event 'wp_cli_lock_taken'
+      """
+    And STDOUT should contain:
+      """
+      Success: Executed a total of 1 cron event.
+      """
+    And STDERR should contain:
+      """
+      Warning: This run no longer holds the cron lock; skipping the remaining events.
+      """
+    And the return code should be 0
+
+    # The lock of the other process is kept.
+    When I run `wp eval 'echo get_transient( "doing_cron" );'`
+    Then STDOUT should be:
+      """
+      9999999999.5
+      """
+
+    # The other process may also have finished already.
+    When I run `wp eval 'delete_transient( "doing_cron" );'`
+    And I run `wp eval 'wp_schedule_single_event( time() - 7200, "wp_cli_lock_released" );'`
+    And I try `wp cron event run --due-now`
+    Then STDOUT should contain:
+      """
+      Success: Executed a total of 1 cron event.
+      """
+    And STDERR should contain:
+      """
+      Warning: This run no longer holds the cron lock; skipping the remaining events.
+      """
+
+    # The skipped event is still scheduled, and runs next time.
+    When I try `wp cron event run --due-now`
+    Then STDOUT should contain:
+      """
+      Executed the cron event 'wp_cli_after_lock'
+      """
+
+  Scenario: --due-now --network only stops the site whose lock was taken
+    Given a WP multisite subdirectory install
+    And a wp-content/mu-plugins/test-cron-lock.php file:
+      """
+      <?php
+      function wp_cli_take_lock() {
+          global $wpdb;
+          if ( wp_using_ext_object_cache() ) {
+              wp_cache_set( 'doing_cron', '9999999999.5', 'transient' );
+          } else {
+              $wpdb->update( $wpdb->options, array( 'option_value' => '9999999999.5' ), array( 'option_name' => '_transient_doing_cron' ) );
+          }
+      }
+      add_action( 'wp_cli_lock_taken', 'wp_cli_take_lock' );
+      """
+    And I run `wp site create --slug=site2`
+    And I run `wp eval 'wp_schedule_single_event( time() - 7200, "wp_cli_lock_taken" );'`
+    And I run `wp eval 'wp_schedule_single_event( time() - 3600, "wp_cli_after_lock" );'`
+    And I run `wp --url=example.com/site2 eval 'wp_schedule_single_event( time() - 3600, "wp_cli_other_site" );'`
+
+    When I try `wp cron event run --due-now --network`
+    Then STDERR should contain:
+      """
+      Warning: This run no longer holds the cron lock for site 1; skipping the remaining events.
+      """
+    And STDOUT should not contain:
+      """
+      wp_cli_after_lock
+      """
+    And STDOUT should contain:
+      """
+      Executed the cron event 'wp_cli_other_site'
+      """
+
+  # An object cache doesn't keep the lock in the cached options.
+  @skip-object-cache
+  Scenario: --due-now skips when another process took an outdated lock while WordPress was loading
+    Given a wp-content/mu-plugins/test-cron-lock.php file:
+      """
+      <?php
+      // Options are cached by now, so this process still has the outdated lock in its cache.
+      function wp_cli_take_lock() {
+          global $wpdb;
+          if ( defined( 'DOING_CRON' ) ) {
+              $wpdb->update( $wpdb->options, array( 'option_value' => sprintf( '%.22F', microtime( true ) ) ), array( 'option_name' => '_transient_doing_cron' ) );
+          }
+      }
+      add_action( 'init', 'wp_cli_take_lock' );
+      """
+    And I run `wp eval 'wp_schedule_single_event( time() - 3600, "wp_cli_test_event" );'`
+    And I run `wp eval 'set_transient( "doing_cron", "1000000000.5" );'`
+
+    When I try `wp cron event run --due-now`
+    Then STDERR should contain:
+      """
+      Warning: A cron event run is already in progress; skipping.
+      """
+    And STDOUT should be empty
+
+  @skip-object-cache
+  Scenario: --due-now takes the lock when another process released an outdated one while WordPress was loading
+    Given a wp-content/mu-plugins/test-cron-lock.php file:
+      """
+      <?php
+      function wp_cli_release_lock() {
+          global $wpdb;
+          if ( defined( 'DOING_CRON' ) ) {
+              $wpdb->delete( $wpdb->options, array( 'option_name' => '_transient_doing_cron' ) );
+          }
+      }
+      function wp_cli_print_lock() {
+          global $wpdb;
+          echo 'Locks: ' . $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name = '_transient_doing_cron'" );
+      }
+      add_action( 'init', 'wp_cli_release_lock' );
+      add_action( 'wp_cli_test_event', 'wp_cli_print_lock' );
+      """
+    And I run `wp eval 'wp_schedule_single_event( time() - 3600, "wp_cli_test_event" );'`
+    And I run `wp eval 'set_transient( "doing_cron", "1000000000.5" );'`
+
+    When I try `wp cron event run --due-now`
+    Then STDOUT should contain:
+      """
+      Locks: 1
+      """
+
+  Scenario: --due-now skips when another process takes the lock at the same time
+    Given a wp-content/mu-plugins/test-cron-lock.php file:
+      """
+      <?php
+      // Runs right after this process stored its lock.
+      function wp_cli_take_lock() {
+          global $wpdb;
+          if ( wp_using_ext_object_cache() ) {
+              wp_cache_set( 'doing_cron', '9999999999.5', 'transient' );
+          } else {
+              $wpdb->update( $wpdb->options, array( 'option_value' => '9999999999.5' ), array( 'option_name' => '_transient_doing_cron' ) );
+          }
+      }
+      add_action( 'set_transient_doing_cron', 'wp_cli_take_lock' );
+      """
+    And I run `wp eval 'wp_schedule_single_event( time() - 3600, "wp_cli_test_event" );'`
+
+    When I try `wp cron event run --due-now`
+    Then STDERR should contain:
+      """
+      Warning: A cron event run is already in progress; skipping.
+      """
+    And STDOUT should be empty
+
+  # An object cache doesn't store the timeout in an option.
+  @skip-object-cache
+  Scenario: --due-now doesn't keep the timeout of an outdated lock
+    Given a wp-content/mu-plugins/test-cron-lock.php file:
+      """
+      <?php
+      function wp_cli_print_timeouts() {
+          global $wpdb;
+          echo 'Timeouts: ' . $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name = '_transient_timeout_doing_cron'" );
+      }
+      add_action( 'wp_cli_test_event', 'wp_cli_print_timeouts' );
+      """
+    And I run `wp eval 'wp_schedule_single_event( time() - 3600, "wp_cli_test_event" );'`
+    And I run `wp eval 'set_transient( "doing_cron", "1000000000.5", 3600 );'`
+
+    When I try `wp cron event run --due-now`
+    Then STDOUT should contain:
+      """
+      Timeouts: 0
+      """
+
   Scenario: List cron events with --field=actions and filter by optional fields
     Given a wp-content/mu-plugins/test-cron-field-filters.php file:
       """
