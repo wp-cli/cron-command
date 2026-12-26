@@ -628,11 +628,22 @@ class Cron_Event_Command extends WP_CLI_Command {
 			return false;
 		}
 
+		// Setting a transient without an expiration keeps the timeout of an existing one.
+		// Leave the lock itself, or another run could find none at this moment.
+		if ( ! wp_using_ext_object_cache() ) {
+			delete_option( '_transient_timeout_doing_cron' );
+		}
+
 		// Like in Core, the lock has no expiration. Otherwise, an expired lock would look like one that was taken over.
 		$lock = sprintf( '%.22F', microtime( true ) );
 		set_transient( 'doing_cron', $lock );
 
-		return self::get_cron_lock() ? $lock : null;
+		$stored = self::get_cron_lock();
+		if ( ! $stored ) {
+			return null;
+		}
+
+		return $stored === $lock ? $lock : false;
 	}
 
 	/**

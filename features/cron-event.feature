@@ -485,6 +485,51 @@ Feature: Manage WP Cron events
       Locks: 1
       """
 
+  Scenario: --due-now skips when another process takes the lock at the same time
+    Given a wp-content/mu-plugins/test-cron-lock.php file:
+      """
+      <?php
+      // Runs right after this process stored its lock.
+      function wp_cli_take_lock() {
+          global $wpdb;
+          if ( wp_using_ext_object_cache() ) {
+              wp_cache_set( 'doing_cron', '9999999999.5', 'transient' );
+          } else {
+              $wpdb->update( $wpdb->options, array( 'option_value' => '9999999999.5' ), array( 'option_name' => '_transient_doing_cron' ) );
+          }
+      }
+      add_action( 'set_transient_doing_cron', 'wp_cli_take_lock' );
+      """
+    And I run `wp eval 'wp_schedule_single_event( time() - 3600, "wp_cli_test_event" );'`
+
+    When I try `wp cron event run --due-now`
+    Then STDERR should contain:
+      """
+      Warning: A cron event run is already in progress; skipping.
+      """
+    And STDOUT should be empty
+
+  # An object cache doesn't store the timeout in an option.
+  @skip-object-cache
+  Scenario: --due-now doesn't keep the timeout of an outdated lock
+    Given a wp-content/mu-plugins/test-cron-lock.php file:
+      """
+      <?php
+      function wp_cli_print_timeouts() {
+          global $wpdb;
+          echo 'Timeouts: ' . $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name = '_transient_timeout_doing_cron'" );
+      }
+      add_action( 'wp_cli_test_event', 'wp_cli_print_timeouts' );
+      """
+    And I run `wp eval 'wp_schedule_single_event( time() - 3600, "wp_cli_test_event" );'`
+    And I run `wp eval 'set_transient( "doing_cron", "1000000000.5", 3600 );'`
+
+    When I try `wp cron event run --due-now`
+    Then STDOUT should contain:
+      """
+      Timeouts: 0
+      """
+
   Scenario: List cron events with --field=actions and filter by optional fields
     Given a wp-content/mu-plugins/test-cron-field-filters.php file:
       """
